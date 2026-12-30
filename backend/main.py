@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from check import verify
 
 load_dotenv()
-MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 URL = "https://api.groq.com/openai/v1/chat/completions"
 
 app = FastAPI(title="Vivari")
@@ -60,6 +60,8 @@ def analyze(req: Req):
         r = httpx.post(URL, json=body, headers={"Authorization": f"Bearer {key}"}, timeout=40)
     except httpx.HTTPError:
         raise HTTPException(502, "Could not reach the AI service. Try again.")
+    if r.status_code != 200:
+        print("GROQ ERROR", r.status_code, r.text.replace(key, "***"), flush=True)
     if r.status_code == 429:
         raise HTTPException(429, "The AI service is busy. Wait a few seconds and try again.")
     if r.status_code != 200:
