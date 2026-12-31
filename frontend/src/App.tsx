@@ -1,118 +1,403 @@
+
 import { useState } from "react";
+import "./style.css";
 
 const API = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
 
-type Label = "confirmed" | "unclear" | "missing";
-type Point = { label: Label; text: string; quote: string | null; downgraded?: boolean };
-type Question = { q: string; priority: string };
-type Result = { points: Point[]; deliverables: string[]; questions: Question[]; vague_words: string[] };
+type Point = {
+  text: string;
+  source?: string;
+  reason?: string;
+};
 
-const TITLES: Record<Label, string> = { confirmed: "Confirmed", unclear: "Unclear", missing: "Missing" };
+type Question = {
+  question: string;
+  reason?: string;
+};
 
-function buildBrief(r: Result): string {
-  const sec = (l: Label) =>
-    r.points
-      .filter((p) => p.label === l)
-      .map((p) => `- ${p.text}${p.quote ? ` ("${p.quote}")` : ""}`)
-      .join("\n") || "- none";
-  return [
-    "CONFIRMED\n" + sec("confirmed"),
-    "UNCLEAR\n" + sec("unclear"),
-    "MISSING\n" + sec("missing"),
-    "DELIVERABLES\n" + (r.deliverables.map((d) => `[ ] ${d}`).join("\n") || "- none"),
-    "QUESTIONS FOR THE CLIENT\n" + (r.questions.map((x, i) => `${i + 1}. (${x.priority}) ${x.q}`).join("\n") || "- none"),
-  ].join("\n\n");
-}
+type Result = {
+  confirmed: Point[];
+  unclear: Point[];
+  missing: Point[];
+  deliverables: string[];
+  questions: Question[];
+  original_text?: string;
+  brief?: string;
+};
 
-// Marks vague words inside the client's original text.
-function Highlighted({ text, words }: { text: string; words: string[] }) {
-  if (!words.length) return <>{text}</>;
-  const esc = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const parts = text.split(new RegExp(`(${esc.join("|")})`, "gi"));
-  return (
-    <>
-      {parts.map((s, i) =>
-        words.some((w) => w.toLowerCase() === s.toLowerCase()) ? <mark key={i}>{s}</mark> : s
-      )}
-    </>
-  );
-}
+type Tab = "brief" | "deliverables" | "questions";
 
-export default function App() {
-  const [text, setText] = useState("");
-  const [res, setRes] = useState<Result | null>(null);
-  const [brief, setBrief] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
+function App() {
+  const [request, setRequest] = useState("");
+  const [result, setResult] = useState<Result | null>(null);
+  const [activeTab, setActiveTab] = useState<Tab>("brief");
+  const [documentText, setDocumentText] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
 
-  async function run() {
-    setBusy(true);
-    setErr("");
+  async function analyzeRequest() {
+    if (!request.trim()) return;
+
+    setLoading(true);
+    setError("");
+    setResult(null);
+
     try {
-      const r = await fetch(`${API}/analyze`, {
+      const response = await fetch(`${API}/analyze`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text: request }),
       });
-      const data = await r.json();
-      if (!r.ok) throw new Error(data.detail ?? "Something went wrong");
-      setRes(data);
-      setBrief(buildBrief(data));
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "Something went wrong");
+
+      if (!response.ok) {
+        throw new Error("Analysis failed. Please try again.");
+      }
+
+      const data = await response.json();
+      setResult(data);
+
+      const brief = [
+        "PROJECT BRIEF",
+        "",
+        data.brief || "",
+      ].join("\n");
+
+      setDocumentText(brief);
+      setActiveTab("brief");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Something went wrong."
+      );
     } finally {
-      setBusy(false);
+      setLoading(false);
     }
   }
 
-  async function copy() {
-    await navigator.clipboard.writeText(brief);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+  function reset() {
+    setRequest("");
+    setResult(null);
+    setDocumentText("");
+    setError("");
+    setActiveTab("brief");
   }
 
+  function getDocument() {
+    if (!result) return "";
+
+    if (activeTab === "brief") {
+      return documentText;
+    }
+
+    if (activeTab === "deliverables") {
+      return (result.deliverables || [])
+        .map((item, index) => `${index + 1}. ${item}`)
+        .join("\n");
+    }
+
+    return (result.questions || [])
+      .map((item, index) => {
+        const question =
+          typeof item === "string" ? item : item.question;
+        return `${index + 1}. ${question}`;
+      })
+      .join("\n");
+  }
+
+  async function copyDocument() {
+    try {
+      await navigator.clipboard.writeText(getDocument());
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setError("Unable to copy. Please select and copy the text manually.");
+    }
+  }
+
+  const total =
+    (result?.confirmed?.length || 0) +
+    (result?.unclear?.length || 0) +
+    (result?.missing?.length || 0);
+
   return (
-    <main>
-      <h1>Vivari</h1>
-      <p className="sub">Paste a vague client request. Get a draft brief and the questions to ask.</p>
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-mark">V</div>
+          <span>VIVARI</span>
+        </div>
 
-      <textarea
-        rows={6}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        placeholder="e.g. Hi, I need a modern website for my shop, simple and ASAP."
-      />
-      <button onClick={run} disabled={busy || text.trim().length < 5}>
-        {busy ? "Reading..." : "Make the brief"}
-      </button>
-      {err && <p className="err">{err}</p>}
+        <div className="sidebar-section">
+          <div className="sidebar-label">WORKSPACE</div>
 
-      {res && (
-        <>
-          <div className="cols">
-            {(["confirmed", "unclear", "missing"] as Label[]).map((l) => (
-              <section key={l} className={l}>
-                <h2>{TITLES[l]}</h2>
-                {res.points.filter((p) => p.label === l).map((p, i) => (
-                  <div className="pt" key={i}>
-                    <b>{p.text}</b>
-                    {p.quote && <blockquote>“{p.quote}”</blockquote>}
-                    {p.downgraded && <small>Moved here: no matching quote found.</small>}
+          <button className="nav-item active" onClick={reset}>
+            <span className="nav-symbol">＋</span>
+            New analysis
+          </button>
+
+          <button className="nav-item" disabled>
+            <span className="nav-symbol">▤</span>
+            Recent projects
+          </button>
+
+          <button className="nav-item" disabled>
+            <span className="nav-symbol">▧</span>
+            Saved briefs
+          </button>
+        </div>
+
+        <div className="sidebar-bottom">
+          <div className="sidebar-divider" />
+          <div className="workspace-user">
+            <div className="user-avatar">P</div>
+            <div>
+              <div className="user-name">My workspace</div>
+              <div className="user-subtitle">Personal account</div>
+            </div>
+          </div>
+          <div className="version">VIVARI · VERSION 1.0</div>
+        </div>
+      </aside>
+
+      <main className="main-area">
+        <header className="topbar">
+          <div className="breadcrumb">
+            Workspace <span>/</span> New analysis
+          </div>
+          <div className="topbar-right">
+            <span className="status-dot" />
+            <span>Workspace ready</span>
+          </div>
+        </header>
+
+        <div className="workspace">
+          <div className="page-heading">
+            <div>
+              <div className="eyebrow">PROJECT WORKSPACE</div>
+              <h1>New analysis</h1>
+              <p>
+                Turn a client request into a clear, structured project brief.
+              </p>
+            </div>
+
+            <button className="secondary-button" onClick={reset}>
+              New project
+            </button>
+          </div>
+
+          <section className="input-panel">
+            <div className="panel-heading">
+              <div>
+                <h2>Client request</h2>
+                <p>Paste the original message from your client.</p>
+              </div>
+              <span className="field-label">INPUT</span>
+            </div>
+
+            <textarea
+              className="request-input"
+              placeholder="Paste the client's project description here..."
+              value={request}
+              onChange={(e) => setRequest(e.target.value)}
+            />
+
+            <div className="input-footer">
+              <span className="character-count">
+                {request.length} characters
+              </span>
+
+              <button
+                className="primary-button"
+                onClick={analyzeRequest}
+                disabled={loading || !request.trim()}
+              >
+                {loading ? "Analysing..." : "Analyse request"}
+                {!loading && <span>→</span>}
+              </button>
+            </div>
+
+            {error && <div className="error-message">{error}</div>}
+          </section>
+
+          {loading && (
+            <div className="loading-message">
+              Analysing the client's request...
+            </div>
+          )}
+
+          {result && (
+            <div className="results-area">
+              <div className="results-heading">
+                <div>
+                  <div className="eyebrow">ANALYSIS RESULTS</div>
+                  <h2>Requirement overview</h2>
+                </div>
+                <span className="result-count">{total} findings</span>
+              </div>
+
+              <section className="overview-panel">
+                <div className="overview-item">
+                  <div className="overview-label">
+                    <span className="small-dot confirmed-dot" />
+                    Confirmed
+                  </div>
+                  <div className="overview-number">
+                    {result.confirmed?.length || 0}
+                  </div>
+                  <div className="overview-description">
+                    Explicitly stated requirements
+                  </div>
+                </div>
+
+                <div className="overview-item">
+                  <div className="overview-label">
+                    <span className="small-dot unclear-dot" />
+                    Unclear
+                  </div>
+                  <div className="overview-number">
+                    {result.unclear?.length || 0}
+                  </div>
+                  <div className="overview-description">
+                    Needs further clarification
+                  </div>
+                </div>
+
+                <div className="overview-item">
+                  <div className="overview-label">
+                    <span className="small-dot missing-dot" />
+                    Missing
+                  </div>
+                  <div className="overview-number">
+                    {result.missing?.length || 0}
+                  </div>
+                  <div className="overview-description">
+                    Decisions not yet provided
+                  </div>
+                </div>
+              </section>
+
+              <section className="findings-panel">
+                <div className="section-heading">
+                  <h2>Requirement review</h2>
+                  <span>Based on original request</span>
+                </div>
+
+                {[
+                  {
+                    title: "Confirmed requirements",
+                    items: result.confirmed || [],
+                    className: "confirmed",
+                  },
+                  {
+                    title: "Unclear requirements",
+                    items: result.unclear || [],
+                    className: "unclear",
+                  },
+                  {
+                    title: "Missing information",
+                    items: result.missing || [],
+                    className: "missing",
+                  },
+                ].map((group) => (
+                  <div className="finding-group" key={group.title}>
+                    <div className="finding-title">
+                      <span className={`small-dot ${group.className}-dot`} />
+                      {group.title}
+                      <span className="finding-count">
+                        {group.items.length}
+                      </span>
+                    </div>
+
+                    {group.items.length === 0 ? (
+                      <div className="empty-finding">
+                        No findings in this category.
+                      </div>
+                    ) : (
+                      group.items.map((item, index) => (
+                        <div className="finding-row" key={index}>
+                          <div className="finding-text">{item.text}</div>
+                          {item.source && (
+                            <div className="finding-source">
+                              Source: “{item.source}”
+                            </div>
+                          )}
+                          {item.reason && (
+                            <div className="finding-reason">
+                              {item.reason}
+                            </div>
+                          )}
+                        </div>
+                      ))
+                    )}
                   </div>
                 ))}
               </section>
-            ))}
-          </div>
 
-          <h2>Client's request, vague words marked</h2>
-          <p className="orig"><Highlighted text={text} words={res.vague_words} /></p>
+              <section className="document-panel">
+                <div className="document-header">
+                  <div>
+                    <div className="eyebrow">PROJECT DOCUMENTATION</div>
+                    <h2>Generated documents</h2>
+                  </div>
 
-          <h2>Draft brief (you can edit it)</h2>
-          <textarea rows={18} value={brief} onChange={(e) => setBrief(e.target.value)} />
-          <button onClick={copy}>{copied ? "Copied" : "Copy brief"}</button>
-        </>
-      )}
-    </main>
+                  <button className="secondary-button" onClick={copyDocument}>
+                    {copied ? "Copied" : "Copy content"}
+                  </button>
+                </div>
+
+                <div className="document-tabs">
+                  <button
+                    className={activeTab === "brief" ? "selected" : ""}
+                    onClick={() => setActiveTab("brief")}
+                  >
+                    Project brief
+                  </button>
+                  <button
+                    className={activeTab === "deliverables" ? "selected" : ""}
+                    onClick={() => setActiveTab("deliverables")}
+                  >
+                    Deliverables
+                  </button>
+                  <button
+                    className={activeTab === "questions" ? "selected" : ""}
+                    onClick={() => setActiveTab("questions")}
+                  >
+                    Client questions
+                  </button>
+                </div>
+
+                {activeTab === "brief" ? (
+                  <textarea
+                    className="document-editor"
+                    value={documentText}
+                    onChange={(e) => setDocumentText(e.target.value)}
+                  />
+                ) : (
+                  <div className="document-list">
+                    {activeTab === "deliverables" &&
+                      (result.deliverables || []).map((item, index) => (
+                        <div className="document-list-item" key={index}>
+                          <span>{String(index + 1).padStart(2, "0")}</span>
+                          {item}
+                        </div>
+                      ))}
+
+                    {activeTab === "questions" &&
+                      (result.questions || []).map((item, index) => (
+                        <div className="document-list-item" key={index}>
+                          <span>{String(index + 1).padStart(2, "0")}</span>
+                          {typeof item === "string" ? item : item.question}
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+        </div>
+      </main>
+    </div>
   );
 }
+
+export default App;
