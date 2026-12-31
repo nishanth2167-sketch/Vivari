@@ -31,5 +31,5 @@ Open http://localhost:5173. Tests: `cd backend && pytest`.
 
 ## Status (update before submitting)
 
-Done: paste request, AI sorts points, quote check, editable brief, copy, retry with backup model, reply shape check, cache, rate limit, a question for every gap.
+Done: paste request, AI sorts points, quote check, editable brief, copy, retry with backup model, reply shape check, cache, rate limit, a question for every gap, side chat to add missing details.
 Not done yet: checklist and questions are shown only inside the brief text; no export file.

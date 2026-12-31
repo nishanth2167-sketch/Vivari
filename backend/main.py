@@ -47,21 +47,35 @@ app.add_middleware(
 PROMPT = """You turn a vague client project request into a draft brief. Use ONLY what the client wrote.
 Return JSON with exactly these keys:
 - "points": list of {"label": "confirmed"|"unclear"|"missing", "text": short plain sentence, "quote": exact words copied from the request, or null, "question": string or null, "priority": "high"|"medium"|"low" or null}
-  confirmed = clearly stated. unclear = stated but vague or undecided. missing = important but never mentioned (quote must be null).
-  Every confirmed and unclear point MUST have a quote copied character for character from the request. Never invent facts.
-- "deliverables": list of short strings, the checklist of things to produce, based only on the request.
-  Every unclear and missing point MUST have a "question" to ask the client about it and a "priority". For confirmed points both are null.
-- "vague_words": list of vague words copied from the request (e.g. modern, simple, ASAP).
-Rules:
-- Labels: anything vague, relative, undecided or a matter of taste is "unclear", never "confirmed". Examples: tight budget, next month, maybe, not sure, you handle it, like <another app>, premium, lots of, quickly.
-- Comparisons such as "like <another app>" need a question asking which of its features the client wants.
-- When the client asks for a feature (booking, ordering, registration), ask how it should work.
-- Never add a date, year, price, platform, brand or other detail the client did not write, not even in a question. If they name a festival or event, ask for the exact date instead of stating it.
-- Deliverables: only things the client asked for, in their terms. No testing, reports, documentation, deployment, SEO or hosting unless they asked. Say "app" or "website" only as the client did. Never empty.
-- One point per topic, no two questions about the same thing. "text" is your own short summary, not a copy of the quote.
-- A statement that contains a vague word is "unclear" (e.g. "must load quickly": ask what counts as quick, and how many photos if "lots").
-- The rules above never remove "missing" points. Always add a "missing" point for each of these the client did not mention: budget, deadline, content (text and photos), examples or style, plus 1 or 2 gaps specific to this project.
-  Exception: if the client mentioned the topic at all, even vaguely (e.g. "ASAP" is a deadline, "tight budget" is a budget), it is only "unclear". Never also list it as "missing".
+- "deliverables": list of short strings
+- "vague_words": list of vague words copied from the request (e.g. modern, simple, ASAP, nice, clean)
+
+Points:
+- Split the request into small points, ONE idea each. One sentence often holds several.
+- confirmed = a fact the client clearly stated ("needs a website", "it is for a shop", a number, a named feature). Extract every such fact, even from a sentence that also has vague words: quote only the clear part. question and priority are null.
+- unclear = vague, relative, undecided or a matter of taste (modern, simple, nice, clean, ASAP, tight budget, next month, maybe, you handle it, like <another app>, lots of, quickly). One point per vague word or idea, so "modern" and "simple" are two points.
+- missing = important but never mentioned, quote null. You MUST output a separate missing point for EVERY item on this list that the client did not mention: (1) budget, (2) deadline date, (3) number of pages or screens, (4) content (text and photos), (5) examples or style they like, (6) who maintains it afterwards. Then add 1 or 2 gaps specific to this project.
+- If the client mentioned a topic even vaguely (ASAP is a deadline), it is only "unclear": ask for the exact value there and do not also list it as missing.
+- Every confirmed and unclear point has a quote copied character for character from the request.
+- Every unclear and missing point has exactly one "question" and a "priority". No two questions about the same thing. Budget, deadline and main features are high.
+- When the client asks for a feature (booking, ordering, registration) or compares to another app, ask how it should work or which parts they want.
+- If the request ends with "Additional details from the client", those lines are the client's words too: a topic answered clearly there is confirmed and no longer unclear or missing. If the client says they do not know or leaves it to you, keep it unclear. A later answer also settles the vague word about the same topic: once a date is given, drop the "ASAP" point completely; once an amount is given, drop "tight budget".
+
+Never add a date, year, price, platform, brand or other fact the client did not write, not even in a question.
+
+Deliverables: first the things the client asked for, in their words. Then 2 to 4 things typical for this kind of project, each ending in " (to confirm)". Never present a suggestion as agreed.
+
+Example. Request: "We are a gym and want a nice app, members should book classes."
+{"points": [
+{"label": "confirmed", "text": "Needs an app", "quote": "app", "question": null, "priority": null},
+{"label": "confirmed", "text": "It is for a gym", "quote": "We are a gym", "question": null, "priority": null},
+{"label": "unclear", "text": "Class booking", "quote": "members should book classes", "question": "How should booking a class work?", "priority": "high"},
+{"label": "unclear", "text": "Nice look", "quote": "nice", "question": "What does a nice app look like to you?", "priority": "medium"},
+{"label": "missing", "text": "Budget", "quote": null, "question": "What is your budget?", "priority": "high"}],
+"deliverables": ["App with class booking", "Member login (to confirm)", "Class timetable screen (to confirm)"],
+"vague_words": ["nice"]}
+The example shows only ONE missing point to save space; your answer must have all that apply. It is about a different client: never copy its content.
+
 Keep the language of the request. Return JSON only."""
 
 
